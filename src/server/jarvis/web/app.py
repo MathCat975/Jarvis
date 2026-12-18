@@ -19,8 +19,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ..config import SecretStore, Settings, SettingsStore
+from ..config.providers import PROVIDERS, provider_options
 from ..config.schema import BaudRate, ClaudeModel, Effort, Language, WhisperModel
-from ..services.claude_check import check_claude
+from ..services.key_check import check_key
 from ..services.serial_ports import list_serial_ports
 
 # The page itself lives in src/front (src/server/jarvis/web/app.py -> src/front)
@@ -52,6 +53,11 @@ def _options() -> dict:
         "languages": list(get_args(Language)),
         "stt_models": list(get_args(WhisperModel)),
         "baud_rates": list(get_args(BaudRate)),
+        "providers": provider_options(),
+        "brains": [
+            {"value": "claude", "label": "Claude (Anthropic)"},
+            {"value": "compatible", "label": "OpenAI-compatible site (DeepSeek…)"},
+        ],
     }
 
 
@@ -81,23 +87,35 @@ def create_app(settings_store: SettingsStore, secret_store: SecretStore, voice=N
         settings_store.save(settings)
         return state()
 
-    @app.put("/api/secrets/anthropic")
-    def put_anthropic_key(body: ApiKeyIn) -> dict:
+    def provider_or_404(provider: str):
+        p = PROVIDERS.get(provider)
+        if p is None:
+            raise HTTPException(404, f"Unknown provider: {provider}")
+        return p
+
+    @app.put("/api/secrets/{provider}")
+    def put_key(provider: str, body: ApiKeyIn) -> dict:
+        p = provider_or_404(provider)
         key = body.api_key.strip()
-        if not key.startswith("sk-ant-") or any(c.isspace() for c in key):
-            raise HTTPException(422, "That doesn't look like an Anthropic API key (they start with sk-ant-).")
-        secret_store.set_anthropic_key(key)
+        if len(key) < 8 or any(c.isspace() for c in key):
+            raise HTTPException(422, f"That doesn't look like an API key for {p.label}.")
+        if p.prefix and not key.startswith(p.prefix):
+            raise HTTPException(422, f"That doesn't look like an API key for {p.label} (they start with {p.prefix}).")
+        secret_store.set(provider, key)
         return state()
 
-    @app.delete("/api/secrets/anthropic")
-    def delete_anthropic_key() -> dict:
-        secret_store.clear_anthropic_key()
+    @app.delete("/api/secrets/{provider}")
+    def delete_key(provider: str) -> dict:
+        provider_or_404(provider)
+        secret_store.clear(provider)
         return state()
 
-    @app.post("/api/check/claude")
-    def post_check_claude() -> dict:
-        model = settings_store.load().claude.model
-        return check_claude(secret_store.get_anthropic_key(), model)
+    @app.post("/api/check/{provider}")
+    def post_check(provider: str) -> dict:
+        provider_or_404(provider)
+        # For Claude, no key means the SDK's own lookup (env var, `ant auth login`).
+        key = secret_store.get(provider) if provider == "anthropic" else secret_store.resolve(provider)
+        return check_key(provider, key, settings_store.load())
 
     @app.get("/api/serial-ports")
     def get_serial_ports() -> list[dict]:

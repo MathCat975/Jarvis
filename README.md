@@ -71,11 +71,15 @@ the server.
 
 On the page you can:
 
-- save your **Anthropic API key** (create one at platform.claude.com) and test it;
-- pick the Claude model and effort, Jarvis's name, language and personality;
+- save and test your **API keys**: Anthropic (Claude, needed), and optionally OpenAI, Google Gemini,
+  Groq, ElevenLabs and OpenWeather (stored in `data/secrets.json` only);
+- pick the **brain**: Claude (model and effort), or any OpenAI-compatible site
+  (API address + model, e.g. `https://codeify.cc/v1` and `deepseek-v4.1-flash-1214`,
+  with its key saved as "OpenAI-compatible site");
+- pick Jarvis's name, language and personality;
 - pick the Whisper model and the Piper voice;
 - pick the ESP32's USB port and the matrix brightness;
-- card **05 Voice (MQTT)**: the address to put in the ESP32's `config.h`, the
+- card **06 Voice (MQTT)**: the address to put in the ESP32's `config.h`, the
   board's state, how loud a clap must be, and the last
   commands Whisper heard.
 
@@ -101,7 +105,7 @@ environment variable or an `ant auth login` sign-in.
    Module" (Arduino-ESP32 core 3.x or 4.x; tested to compile with 3.3.13 and 4.0.0).
 2. Copy `src/esp/jarvis_node/config.example.h` to `config.h` and fill in the
    Wi-Fi name and password, and `MQTT_HOST` = the address shown on the
-   settings page (card 05). The ESP32 and the PC must be on the same network:
+   settings page (card 06). The ESP32 and the PC must be on the same network:
    a phone hotspot works; school Wi-Fi often blocks devices from talking to
    each other.
 3. Start the server on the PC (`.\start.ps1`), then upload `jarvis_node`.

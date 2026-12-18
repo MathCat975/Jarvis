@@ -74,25 +74,105 @@ function writeForm(s) {
   $("#brightness-out").textContent = s.device.matrix_brightness;
 }
 
+function updateBrain() {
+  const compatible = $("[data-path='brain.provider']").value === "compatible";
+  $("#brain-compatible").hidden = !compatible;
+  $("#brain-claude").hidden = compatible;
+}
+
 function updateDirty() {
+  updateBrain();
   const dirty = JSON.stringify(readForm()) !== JSON.stringify(saved);
   $("#dirty").hidden = !dirty;
   $("#save").disabled = !dirty;
   $("#brightness-out").textContent = $("[data-path='device.matrix_brightness']").value;
 }
 
-function renderKey(secrets) {
-  const k = secrets.anthropic_api_key;
-  const status = $("#key-status");
-  status.className = "key-status " + (k.set ? "set" : "unset");
-  status.textContent = k.set ? `✓ Key saved (ends in ${k.hint})` : "No key saved";
-  $("#key-remove").hidden = !k.set;
+// ---------- API keys (one row per provider) ----------
+const keyRows = new Map();
+
+function buildKeyRow(p) {
+  const box = el("div", "key-row");
+  const head = el("div", "key-head");
+  const status = el("span", "key-status");
+  head.append(el("label", "", p.label), status);
+  const input = el("input");
+  input.type = "password";
+  input.placeholder = p.placeholder;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", `${p.label} API key`);
+  const save = el("button", "", "Save");
+  const test = el("button", "ghost", "Test");
+  const remove = el("button", "ghost", "Remove");
+  const row = el("div", "row");
+  row.append(input, save, test, remove);
+  const result = el("div", "result");
+  box.append(head, el("p", "hint", `${p.used_for} Get a key at ${p.console}.`), row, result);
+
+  const show = (ok, msg) => { result.className = "result " + (ok === null ? "" : ok ? "ok" : "err"); result.textContent = msg; };
+
+  save.addEventListener("click", async () => {
+    if (!input.value.trim()) return toast("Paste a key first", true);
+    try {
+      const state = await api("PUT", `/api/secrets/${p.id}`, { api_key: input.value });
+      input.value = "";
+      renderKeys(state.secrets);
+      show(null, "");
+      toast(`${p.label} key saved`);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") save.click(); });
+
+  remove.addEventListener("click", async () => {
+    if (!confirm(`Remove the saved ${p.label} key from this PC?`)) return;
+    try {
+      renderKeys((await api("DELETE", `/api/secrets/${p.id}`)).secrets);
+      show(null, "");
+      toast(`${p.label} key removed`);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  });
+
+  test.addEventListener("click", async () => {
+    if ((p.id === "anthropic" || p.id === "compatible") && !$("#save").disabled) {
+      return show(false, "Save your changes first (the test uses the saved model and address).");
+    }
+    show(null, "Testing…");
+    try {
+      const r = await api("POST", `/api/check/${p.id}`);
+      show(r.ok, r.message);
+    } catch (e) {
+      show(false, e.message);
+    }
+  });
+
+  $("#keys").append(box);
+  return { status, remove, provider: p };
+}
+
+function renderKeys(secrets) {
+  for (const p of options.providers) {
+    let ui = keyRows.get(p.id);
+    if (!ui) keyRows.set(p.id, (ui = buildKeyRow(p)));
+    const k = secrets[p.id] ?? {};
+    let text = "Not set";
+    if (k.set) text = `✓ Saved (ends in ${k.hint})`;
+    else if (k.env) text = `✓ From ${p.env}`;
+    else if (p.id === "anthropic") text = "Not saved · ant login";
+    ui.status.className = "key-status " + (k.set || k.env ? "set" : "unset");
+    ui.status.textContent = text;
+    ui.remove.hidden = !k.set;
+  }
 }
 
 function applyState(state) {
   saved = state.settings;
   options = state.options;
-  renderKey(state.secrets);
+  renderKeys(state.secrets);
   writeForm(saved);
   updateDirty();
 }
@@ -123,6 +203,7 @@ async function loadPorts() {
 async function init() {
   const state = await api("GET", "/api/state");
   const o = state.options;
+  fillSelect($("[data-path='brain.provider']"), o.brains);
   fillSelect($("[data-path='claude.model']"), o.models);
   fillSelect($("[data-path='claude.effort']"), o.efforts.map((v) => ({ value: v, label: v })));
   fillSelect($("[data-path='assistant.language']"), o.languages.map((v) => ({ value: v, label: LANGUAGE_LABELS[v] ?? v })));
@@ -149,48 +230,6 @@ $("#save").addEventListener("click", async () => {
   } catch (e) {
     toast(e.message, true);
     updateDirty();
-  }
-});
-
-$("#key-save").addEventListener("click", async () => {
-  const input = $("#api-key");
-  if (!input.value.trim()) return toast("Paste a key first", true);
-  try {
-    const state = await api("PUT", "/api/secrets/anthropic", { api_key: input.value });
-    input.value = "";
-    renderKey(state.secrets);
-    toast("API key saved");
-  } catch (e) {
-    toast(e.message, true);
-  }
-});
-
-$("#key-remove").addEventListener("click", async () => {
-  if (!confirm("Remove the saved API key from this PC?")) return;
-  try {
-    renderKey((await api("DELETE", "/api/secrets/anthropic")).secrets);
-    toast("API key removed");
-  } catch (e) {
-    toast(e.message, true);
-  }
-});
-
-$("#check-claude").addEventListener("click", async () => {
-  const out = $("#check-result");
-  if (!$("#save").disabled) {
-    out.className = "result err";
-    out.textContent = "Save your changes first (the test uses the saved model).";
-    return;
-  }
-  out.className = "result";
-  out.textContent = "Testing…";
-  try {
-    const r = await api("POST", "/api/check/claude");
-    out.className = "result " + (r.ok ? "ok" : "err");
-    out.textContent = r.message;
-  } catch (e) {
-    out.className = "result err";
-    out.textContent = e.message;
   }
 });
 

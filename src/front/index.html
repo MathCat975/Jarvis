@@ -29,24 +29,42 @@
   </div>
 
   <main>
-    <!-- 01 Claude -->
+    <!-- 01 API keys -->
     <section class="card">
-      <h2><span class="num">01</span> Claude</h2>
-      <p class="hint">The brain: Jarvis sends what you said to Claude and speaks the answer.</p>
+      <h2><span class="num">01</span> API keys</h2>
+      <p class="hint">Keys are stored only on this PC, in <code>data/secrets.json</code>, and never shown again.
+        Only Anthropic is needed; the others are optional. Each test is a free request.</p>
+      <div class="body" id="keys"></div>
+    </section>
+
+    <!-- 02 Brain -->
+    <section class="card">
+      <h2><span class="num">02</span> Brain</h2>
+      <p class="hint">Jarvis sends what you said to this model and speaks the answer.</p>
       <div class="body">
         <div class="field">
-          <label for="api-key">Anthropic API key</label>
-          <div id="key-status" class="key-status"></div>
-          <div class="row">
-            <input id="api-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
-            <button id="key-save">Save key</button>
-            <button id="key-remove" class="ghost" hidden>Remove</button>
-          </div>
-          <p class="hint">Stored only on this PC, in <code>data/secrets.json</code>, and never shown again.
-            Create one at platform.claude.com (Claude Console, separate from claude.ai).
-            Leave it empty to use <code>ant auth login</code> instead.</p>
+          <label for="brain.provider">Answered by</label>
+          <select id="brain.provider" data-path="brain.provider"></select>
         </div>
 
+        <div id="brain-compatible">
+          <div class="grid">
+            <div class="field">
+              <label for="brain.base_url">API address (base URL)</label>
+              <input id="brain.base_url" data-path="brain.base_url" spellcheck="false" placeholder="https://…/v1">
+              <p class="hint">From the site's API docs. Usually ends in <code>/v1</code> (the part before <code>/chat/completions</code>).</p>
+            </div>
+            <div class="field">
+              <label for="brain.model">Model</label>
+              <input id="brain.model" data-path="brain.model" spellcheck="false">
+              <p class="hint">Exact name the site uses, e.g. deepseek-v4.1-flash-1214.</p>
+            </div>
+          </div>
+          <p class="hint">Key: “OpenAI-compatible site” in card 01. Its Test checks the address, the key and that this model exists (save first).</p>
+        </div>
+
+        <div id="brain-claude">
+          <p class="hint">With no Anthropic key saved, <code>ant auth login</code> or <code>ANTHROPIC_API_KEY</code> is used instead.</p>
         <div class="grid">
           <div class="field">
             <label for="claude.model">Model</label>
@@ -58,17 +76,14 @@
             <p class="hint">Low = fastest replies. Higher = more thinking, slower.</p>
           </div>
         </div>
-
-        <div class="actions-row">
-          <button id="check-claude">Test connection</button>
-          <span id="check-result" class="result"></span>
+        <p class="hint">“Test” next to the Anthropic key checks this model (save first).</p>
         </div>
       </div>
     </section>
 
-    <!-- 02 Assistant -->
+    <!-- 03 Assistant -->
     <section class="card">
-      <h2><span class="num">02</span> Assistant</h2>
+      <h2><span class="num">03</span> Assistant</h2>
       <div class="body">
         <div class="grid">
           <div class="field">
@@ -88,9 +103,9 @@
       </div>
     </section>
 
-    <!-- 03 Voice -->
+    <!-- 04 Voice -->
     <section class="card">
-      <h2><span class="num">03</span> Voice</h2>
+      <h2><span class="num">04</span> Voice</h2>
       <div class="body">
         <div class="grid">
           <div class="field">
@@ -107,9 +122,9 @@
       </div>
     </section>
 
-    <!-- 04 ESP32 -->
+    <!-- 05 ESP32 -->
     <section class="card">
-      <h2><span class="num">04</span> ESP32</h2>
+      <h2><span class="num">05</span> ESP32</h2>
       <div class="body">
         <div class="grid">
           <div class="field">
@@ -134,9 +149,9 @@
       </div>
     </section>
 
-    <!-- 05 Voice (MQTT) -->
+    <!-- 06 Voice (MQTT) -->
     <section class="card" id="voice-card">
-      <h2><span class="num">05</span> Voice (MQTT)</h2>
+      <h2><span class="num">06</span> Voice (MQTT)</h2>
       <p class="hint">Clap twice quickly: the ESP32 hears it by itself and sends what you say next
         to this PC over MQTT. Whisper turns it into text, and the text goes back to the matrix.</p>
       <div class="body">

@@ -98,7 +98,8 @@ main {
 @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
 
 .field { margin-top: 16px; }
-.field label {
+.field label,
+.key-head label {
   display: block;
   margin-bottom: 6px;
   font: 600 11.5px/1.2 var(--mono);
@@ -222,6 +223,15 @@ button.ghost { background: transparent; }
 }
 .key-status.set { color: var(--ok); }
 .key-status.unset { color: var(--muted); }
+
+.key-row { padding: 14px 0; border-top: 1px dashed var(--rule); }
+.key-row:first-child { border-top: 0; padding-top: 4px; }
+.key-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.key-head .key-status { margin-bottom: 0; }
+.key-head label { margin-bottom: 0; }
+.key-row .hint { margin: 4px 0 8px; }
+.key-row .result { margin-top: 6px; }
+.key-row .result:empty { display: none; }
 
 .result { font: 13px/1.4 var(--mono); }
 .result.ok { color: var(--ok); }

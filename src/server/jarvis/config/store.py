@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from .providers import PROVIDERS
 from .schema import Settings
 
 log = logging.getLogger(__name__)
@@ -58,9 +59,11 @@ class SettingsStore:
 
 
 class SecretStore:
-    """Holds the Anthropic API key. Only a masked hint ever leaves this class."""
+    """Holds the API keys (one per provider in providers.py).
 
-    _ANTHROPIC_KEY = "anthropic_api_key"
+    Only a masked hint ever leaves this class. In data/secrets.json each key is
+    stored as "<provider>_api_key" (e.g. "anthropic_api_key").
+    """
 
     def __init__(self, data_dir: Path) -> None:
         self._path = data_dir / SECRETS_FILE
@@ -76,26 +79,41 @@ class SecretStore:
             log.warning("Ignoring unreadable %s", self._path)
             return {}
 
-    def get_anthropic_key(self) -> str | None:
-        return self._read().get(self._ANTHROPIC_KEY) or None
+    @staticmethod
+    def _name(provider: str) -> str:
+        if provider not in PROVIDERS:
+            raise KeyError(provider)
+        return f"{provider}_api_key"
 
-    def set_anthropic_key(self, key: str) -> None:
+    def get(self, provider: str) -> str | None:
+        """The key saved on the page, else None."""
+        return self._read().get(self._name(provider)) or None
+
+    def resolve(self, provider: str) -> str | None:
+        """The key to use: the saved one, else the provider's environment variable."""
+        return self.get(provider) or os.environ.get(PROVIDERS[provider].env) or None
+
+    def set(self, provider: str, key: str) -> None:
         with self._lock:
             data = self._read()
-            data[self._ANTHROPIC_KEY] = key
+            data[self._name(provider)] = key
             _write_json_atomic(self._path, data)
 
-    def clear_anthropic_key(self) -> None:
+    def clear(self, provider: str) -> None:
         with self._lock:
             data = self._read()
-            data.pop(self._ANTHROPIC_KEY, None)
+            data.pop(self._name(provider), None)
             _write_json_atomic(self._path, data)
 
     def status(self) -> dict:
-        key = self.get_anthropic_key()
-        return {
-            "anthropic_api_key": {
+        """{provider: {"set", "hint", "env"}}: never the keys themselves."""
+        data = self._read()
+        out = {}
+        for pid, p in PROVIDERS.items():
+            key = data.get(self._name(pid)) or None
+            out[pid] = {
                 "set": key is not None,
                 "hint": f"…{key[-4:]}" if key else None,
+                "env": bool(os.environ.get(p.env)),
             }
-        }
+        return out

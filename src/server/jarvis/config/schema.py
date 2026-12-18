@@ -13,6 +13,7 @@ Effort = Literal["low", "medium", "high"]
 Language = Literal["fr", "en"]
 WhisperModel = Literal["tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
 BaudRate = Literal[115200, 921600]
+BrainProvider = Literal["claude", "compatible"]
 
 DEFAULT_PERSONALITY = (
     "Tu es JARVIS, l'assistant IA d'un majordome britannique : poli, efficace, "
@@ -31,6 +32,14 @@ class ClaudeSettings(BaseModel):
     model: ClaudeModel = "claude-opus-5-5"
     # Low effort keeps spoken answers fast; raise it for harder questions.
     effort: Effort = "low"
+
+
+class BrainSettings(BaseModel):
+    # Which service answers: Claude, or any site with an OpenAI-compatible API
+    # (DeepSeek through a gateway such as codeify.cc, OpenRouter, a local server...).
+    provider: BrainProvider = "claude"
+    base_url: str = Field("https://codeify.cc/v1", max_length=300, pattern=r"^(https?://\S+)?$")
+    model: str = Field("deepseek-v4.1-flash-1214", min_length=1, max_length=200)
 
 
 class SpeechSettings(BaseModel):
@@ -55,6 +64,7 @@ class MqttSettings(BaseModel):
 
 class Settings(BaseModel):
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
+    brain: BrainSettings = Field(default_factory=BrainSettings)
     claude: ClaudeSettings = Field(default_factory=ClaudeSettings)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
     device: DeviceSettings = Field(default_factory=DeviceSettings)
