@@ -7,8 +7,8 @@ They talk over MQTT, on the same Wi-Fi network.
 
 ```
  ESP32 (jarvis_node)                         PC (start.ps1)
- mic -> 2 claps -> your voice -- MQTT ---> broker -> Whisper
- matrix <- text ------------------------------------- jarvis/<id>/stt
+ mic -> 2 claps -> your voice -- MQTT ---> broker -> Whisper -> brain
+ matrix <- answer ----------------------------------- (Claude or DeepSeek...)
 ```
 
 ## Folders
@@ -114,8 +114,13 @@ environment variable or an `ant auth login` sign-in.
 
 **Use it**: clap twice quickly (0.1 to 0.6 s apart), **wait for the
 listening animation**, then say the command. It stops after 0.8 s of silence
-(or 10 s max). The matrix shows the "thinking" frame, then scrolls the text
-Whisper heard. Pressing BOOT also starts listening (no claps needed), or stops it.
+(or 10 s max). The matrix shows the "thinking" frame while Whisper and the
+brain (card 02) work, then scrolls Jarvis's answer. Jarvis remembers the last
+few questions for 5 minutes, so follow-ups like "and tomorrow?" work.
+Pressing BOOT also starts listening (no claps needed), or stops it.
+
+Without the board, type a question in card 02's **Try it** box, or send a
+recording as if the ESP32 had heard it (`tools\fake_esp.py`, below).
 
 ### How the double clap is detected
 

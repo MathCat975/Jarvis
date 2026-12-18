@@ -1,7 +1,7 @@
 """Start Jarvis:  python -m jarvis   (from src/server), or .\\start.ps1 at the repo root.
 
 Runs the settings page (127.0.0.1 only) and the voice service: the MQTT link
-with the ESP32 and Whisper speech-to-text.
+with the ESP32, Whisper speech-to-text, and the brain that answers.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import webbrowser
 
 import uvicorn
 
+from .brain import Brain
 from .config import SecretStore, SettingsStore, default_data_dir
 from .web import create_app
 
@@ -58,15 +59,17 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     data_dir = default_data_dir()
     settings_store = SettingsStore(data_dir)
+    secret_store = SecretStore(data_dir)
+    brain = Brain(settings_store, secret_store)
 
     voice = None
     if not args.no_voice:
         from .voice import VoiceService  # heavy imports only when used
 
-        voice = VoiceService(settings_store, data_dir)
+        voice = VoiceService(settings_store, data_dir, brain)
         voice.start()
 
-    app = create_app(settings_store, SecretStore(data_dir), voice)
+    app = create_app(settings_store, secret_store, voice, brain)
 
     print(f"Jarvis config page: {url}  (settings in {data_dir})")
     print("Press Ctrl+C to stop it.")

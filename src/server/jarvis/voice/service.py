@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 import paho.mqtt.client as mqtt
 
+from ..brain import Brain
 from ..config import SettingsStore
 from .broker import EmbeddedBroker
 from .stt import SAMPLE_RATE, SpeechToText
@@ -35,6 +36,7 @@ from .stt import SAMPLE_RATE, SpeechToText
 log = logging.getLogger(__name__)
 
 SESSION_TIMEOUT_S = 60      # audio without an "end" message is dropped after this
+DISPLAY_CHARS = 400         # longest text sent to the matrix (the ESP32's MQTT buffer is 1 KB)
 
 
 @dataclass
@@ -66,8 +68,9 @@ def lan_addresses() -> list[str]:
 
 
 class VoiceService:
-    def __init__(self, settings_store: SettingsStore, data_dir: Path) -> None:
+    def __init__(self, settings_store: SettingsStore, data_dir: Path, brain: Brain | None = None) -> None:
         self._settings = settings_store
+        self._brain = brain
         self._recordings = data_dir / "recordings"
         self._lock = threading.Lock()
         self._sessions: dict[tuple[str, int], _Session] = {}
@@ -219,6 +222,8 @@ class VoiceService:
 
         settings = self._settings.load()
         result = self._stt.transcribe(pcm, settings.speech.stt_model, settings.assistant.language)
+        question = result.command or result.text
+        answering = bool(self._brain and result.ok and question)
         payload = {
             "session": sess.session,
             "ok": result.ok,
@@ -228,18 +233,36 @@ class VoiceService:
             "language": result.language,
             "audio_seconds": round(audio_s, 2),
             "stt_seconds": round(result.seconds, 2),
+            # The answer follows as a "say" command: the ESP32 keeps "thinking" until then.
+            "answering": answering,
         }
         self._publish_stt(sess.device, payload)
         log.info("[%s] %.1f s of audio (%s%s) -> %s in %.1f s: %s", sess.device, audio_s,
                  end.get("reason"), f", {len(missing)} chunks lost" if missing else "",
                  "OK" if result.ok else f"rejected ({result.reason})", result.seconds,
                  result.raw_text or "(nothing)")
+        entry = {
+            **payload, "device": sess.device, "raw_text": result.raw_text,
+            "end_reason": end.get("reason"), "lost_chunks": len(missing),
+            "wake": sess.wake, "wav": wav_path.name if wav_path else None, "at": time.time(),
+        }
+        if answering:
+            entry.update(self.answer(sess.device, question, session=sess.session))
         with self._lock:
-            self._transcripts.appendleft({
-                **payload, "device": sess.device, "raw_text": result.raw_text,
-                "end_reason": end.get("reason"), "lost_chunks": len(missing),
-                "wake": sess.wake, "wav": wav_path.name if wav_path else None, "at": time.time(),
-            })
+            self._transcripts.appendleft(entry)
+
+    def answer(self, device: str, question: str, session: int | None = None) -> dict:
+        """Ask the brain and show the answer on the device's matrix. Returns the log fields."""
+        ans = self._brain.ask(device, question)
+        shown = ans.text if ans.ok else f"Error: {ans.error}"
+        cmd = {"cmd": "say", "text": shown[:DISPLAY_CHARS]}
+        if session is not None:
+            cmd["session"] = session
+        self.send_command(device, cmd)
+        log.info("[%s] %s -> %s in %.1f s: %s", device, question, ans.backend, ans.seconds,
+                 ans.text if ans.ok else f"FAILED ({ans.error})")
+        return {"answer": ans.text, "answer_ok": ans.ok, "brain_error": ans.error,
+                "brain_seconds": round(ans.seconds, 2), "brain": ans.backend}
 
     def _save_wav(self, sess: _Session, pcm: np.ndarray) -> Path | None:
         try:
@@ -286,6 +309,7 @@ class VoiceService:
                 "lan_addresses": lan_addresses(),
             },
             "whisper": {"model": self._stt.model_name, "device": self._stt.device},
+            "brain": self._brain is not None,
             "devices": devices,
             "transcripts": transcripts,
         }

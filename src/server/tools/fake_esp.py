@@ -1,8 +1,9 @@
 """Pretend to be the ESP32: send a WAV file to the Jarvis server over MQTT, print the text.
 
 Useful to test the server without the board. It publishes exactly what
-jarvis_node.ino publishes (status, wake, audio chunks, audio/end) and waits
-for the server's answer on jarvis/<device>/stt.
+jarvis_node.ino publishes (status, wake, audio chunks, audio/end), waits
+for the text on jarvis/<device>/stt, then for the brain's answer (a "say"
+command on jarvis/<device>/cmd).
 
     python tools/fake_esp.py recording.wav            (from src/server, with the venv)
     python tools/fake_esp.py rec.wav --host 192.168.1.20 --device jarvis1 --realtime
@@ -44,13 +45,20 @@ def main() -> int:
     base = f"jarvis/{a.device}/"
     session = random.randint(1, 60000)
     answer: dict = {}
+    reply: dict = {}
     got = threading.Event()
+    replied = threading.Event()
 
     def on_message(client, userdata, msg):
         data = json.loads(msg.payload)
-        if data.get("session") == session:
+        if data.get("session") != session:
+            return
+        if msg.topic.endswith("/stt"):
             answer.update(data)
             got.set()
+        elif data.get("cmd") == "say":        # the brain's answer, as the matrix would show it
+            reply.update(data)
+            replied.set()
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"fake-esp-{session}")
     client.will_set(base + "status", '{"online":false}', retain=True)
@@ -61,6 +69,7 @@ def main() -> int:
         print(f"Can't reach the broker at {a.host}:{a.port} ({exc}). Is the server running?", file=sys.stderr)
         return 1
     client.subscribe(base + "stt")
+    client.subscribe(base + "cmd")
     client.loop_start()
     time.sleep(0.3)
 
@@ -81,15 +90,22 @@ def main() -> int:
     print(f"Sent {len(pcm) / 32000:.1f} s of audio in {chunks} chunks, waiting for the text...")
 
     ok = got.wait(a.timeout)
+    if ok:
+        print(f"Text after {time.time() - t0:.1f} s:")
+        print(json.dumps(answer, ensure_ascii=False, indent=2))
+        if answer.get("answering"):
+            print("Waiting for Jarvis's answer...")
+            if replied.wait(a.timeout):
+                print(f"Jarvis answered after {time.time() - t0:.1f} s: {reply.get('text')}")
+            else:
+                print("No answer from the brain.", file=sys.stderr)
+                ok = False
     client.publish(base + "status", '{"online":false}', retain=True)
     client.loop_stop()
     client.disconnect()
-    if not ok:
-        print("No answer from the server.", file=sys.stderr)
-        return 1
-    print(f"Answer after {time.time() - t0:.1f} s:")
-    print(json.dumps(answer, ensure_ascii=False, indent=2))
-    return 0
+    if not got.is_set():
+        print("No text from the server.", file=sys.stderr)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

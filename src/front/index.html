@@ -78,6 +78,22 @@
         </div>
         <p class="hint">“Test” next to the Anthropic key checks this model (save first).</p>
         </div>
+
+        <div class="field try">
+          <label for="ask-text">Try it</label>
+          <div class="row">
+            <input id="ask-text" placeholder="Type a question, as if you said it…" maxlength="1000">
+            <button id="ask-send">Ask</button>
+            <button id="ask-forget" class="ghost" title="Start a new conversation">Forget</button>
+          </div>
+          <div class="field check">
+            <input id="ask-show" type="checkbox">
+            <label for="ask-show">Also show the answer on the matrix</label>
+          </div>
+          <ol id="ask-log" class="voice-log"></ol>
+          <p class="hint">Uses the saved settings (save first). Jarvis remembers the last few questions for 5 minutes.
+            Each question is billed by the service like a spoken one.</p>
+        </div>
       </div>
     </section>
 

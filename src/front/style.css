@@ -258,6 +258,9 @@ button.ghost { background: transparent; }
 .voice-log li { padding: 3px 0; border-bottom: 1px dashed var(--rule); }
 .voice-log li:last-child { border-bottom: 0; }
 .voice-log .muted, .voice-log .when { color: var(--muted); }
+.voice-log .answer { margin: 2px 0 0 14px; padding-left: 10px; border-left: 3px solid var(--accent); font-family: inherit; }
+.voice-log .answer.err { color: var(--err); border-left-color: var(--err); }
+.field.try { margin-top: 22px; padding-top: 14px; border-top: 1px dashed var(--rule); }
 
 /* ---------- server-not-running notice ---------- */
 .offline {

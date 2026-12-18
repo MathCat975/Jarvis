@@ -235,6 +235,42 @@ $("#save").addEventListener("click", async () => {
 
 $("#refresh-ports").addEventListener("click", loadPorts);
 
+// ---------- brain: "Try it" ----------
+async function ask() {
+  const input = $("#ask-text");
+  const text = input.value.trim();
+  if (!text) return;
+  if (!$("#save").disabled) return toast("Save your changes first (the brain uses the saved settings)", true);
+  const li = el("li");
+  li.append(el("span", "", `${text}  `), el("span", "when", "thinking…"));
+  $("#ask-log").prepend(li);
+  input.value = "";
+  $("#ask-send").disabled = true;
+  try {
+    const r = await api("POST", "/api/brain/ask", { text, show: $("#ask-show").checked });
+    li.lastChild.remove();
+    li.append(r.ok ? el("div", "answer", r.text) : el("div", "answer err", r.error),
+              el("span", "when", `${r.seconds} s · ${r.backend}`));
+  } catch (e) {
+    li.lastChild.remove();
+    li.append(el("div", "answer err", e.message));
+  } finally {
+    $("#ask-send").disabled = false;
+    input.focus();
+  }
+}
+$("#ask-send").addEventListener("click", ask);
+$("#ask-text").addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+$("#ask-forget").addEventListener("click", async () => {
+  try {
+    await api("POST", "/api/brain/forget");
+    $("#ask-log").replaceChildren();
+    toast("New conversation");
+  } catch (e) {
+    toast(e.message, true);
+  }
+});
+
 // ---------- voice (MQTT) ----------
 const deviceEls = new Map();
 
@@ -352,6 +388,10 @@ function renderVoice(v) {
     li.append(t.ok ? el("span", "", t.command || t.text)
                    : el("span", "", `not understood (${t.reason})${t.raw_text ? `, Whisper heard “${t.raw_text}”` : ""}`));
     li.append(el("span", "when", `  ${t.audio_seconds} s of audio, ${t.stt_seconds} s to transcribe`));
+    if (t.answer_ok !== undefined) {
+      li.append(t.answer_ok ? el("div", "answer", t.answer) : el("div", "answer err", t.brain_error),
+                el("span", "when", `answered in ${t.brain_seconds} s · ${t.brain}`));
+    }
     return li;
   }));
   if (!v.transcripts.length) $("#voice-log").append(el("li", "muted", "Nothing yet. Clap twice, then talk."));

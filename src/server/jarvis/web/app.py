@@ -41,6 +41,11 @@ class VoiceCommandIn(BaseModel):
     value: float | None = Field(None, ge=8, le=40)
 
 
+class AskIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    show: bool = False      # also scroll the answer on every connected ESP32
+
+
 class ApiKeyIn(BaseModel):
     api_key: str = Field(min_length=1, max_length=300)
 
@@ -61,7 +66,7 @@ def _options() -> dict:
     }
 
 
-def create_app(settings_store: SettingsStore, secret_store: SecretStore, voice=None) -> FastAPI:
+def create_app(settings_store: SettingsStore, secret_store: SecretStore, voice=None, brain=None) -> FastAPI:
     app = FastAPI(title="Jarvis config", docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -116,6 +121,25 @@ def create_app(settings_store: SettingsStore, secret_store: SecretStore, voice=N
         # For Claude, no key means the SDK's own lookup (env var, `ant auth login`).
         key = secret_store.get(provider) if provider == "anthropic" else secret_store.resolve(provider)
         return check_key(provider, key, settings_store.load())
+
+    @app.post("/api/brain/ask")
+    def post_ask(body: AskIn) -> dict:
+        """Type a question instead of saying it (same brain, its own memory)."""
+        if brain is None:
+            raise HTTPException(409, "The brain is off.")
+        ans = brain.ask("page", body.text.strip())
+        if body.show and ans.ok and voice is not None:
+            for dev in voice.snapshot()["devices"]:
+                if dev.get("status", {}).get("online"):
+                    voice.send_command(dev["id"], {"cmd": "say", "text": ans.text[:400]})
+        return {"ok": ans.ok, "text": ans.text, "error": ans.error,
+                "seconds": round(ans.seconds, 2), "backend": ans.backend}
+
+    @app.post("/api/brain/forget")
+    def post_forget() -> dict:
+        if brain is not None:
+            brain.forget()
+        return {"ok": True}
 
     @app.get("/api/serial-ports")
     def get_serial_ports() -> list[dict]:
