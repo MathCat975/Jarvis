@@ -1,0 +1,22 @@
+# Local settings and secrets (API keys): never commit
+data/
+
+# Recordings made with src/server/tools/listen.ps1
+src/server/tools/recordings/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Arduino build output
+src/esp/**/build/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

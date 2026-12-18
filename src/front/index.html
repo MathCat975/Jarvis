@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis · Settings</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>Jarvis</h1>
+      <span class="sub">Settings</span>
+    </div>
+    <div class="actions">
+      <span id="dirty" class="dirty" hidden>Unsaved changes</span>
+      <button id="save" class="primary" disabled>Save</button>
+    </div>
+  </header>
+
+  <div id="offline" class="offline" hidden>
+    <h2>The Jarvis server isn't running</h2>
+    <p>This page needs its Python server: opening <code>index.html</code> directly, or with VS Code's
+      Live Preview, shows the page but nothing in it works.</p>
+    <p>Start it from the Jarvis folder:</p>
+    <pre>.\start.ps1</pre>
+    <p>then use the page it opens: <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a></p>
+  </div>
+
+  <main>
+    <!-- 01 Claude -->
+    <section class="card">
+      <h2><span class="num">01</span> Claude</h2>
+      <p class="hint">The brain: Jarvis sends what you said to Claude and speaks the answer.</p>
+      <div class="body">
+        <div class="field">
+          <label for="api-key">Anthropic API key</label>
+          <div id="key-status" class="key-status"></div>
+          <div class="row">
+            <input id="api-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+            <button id="key-save">Save key</button>
+            <button id="key-remove" class="ghost" hidden>Remove</button>
+          </div>
+          <p class="hint">Stored only on this PC, in <code>data/secrets.json</code>, and never shown again.
+            Create one at platform.claude.com (Claude Console, separate from claude.ai).
+            Leave it empty to use <code>ant auth login</code> instead.</p>
+        </div>
+
+        <div class="grid">
+          <div class="field">
+            <label for="claude.model">Model</label>
+            <select id="claude.model" data-path="claude.model"></select>
+          </div>
+          <div class="field">
+            <label for="claude.effort">Effort</label>
+            <select id="claude.effort" data-path="claude.effort"></select>
+            <p class="hint">Low = fastest replies. Higher = more thinking, slower.</p>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <button id="check-claude">Test connection</button>
+          <span id="check-result" class="result"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 Assistant -->
+    <section class="card">
+      <h2><span class="num">02</span> Assistant</h2>
+      <div class="body">
+        <div class="grid">
+          <div class="field">
+            <label for="assistant.name">Name</label>
+            <input id="assistant.name" data-path="assistant.name" maxlength="32">
+          </div>
+          <div class="field">
+            <label for="assistant.language">Language</label>
+            <select id="assistant.language" data-path="assistant.language"></select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="assistant.personality">Personality (system prompt)</label>
+          <textarea id="assistant.personality" data-path="assistant.personality" rows="5" maxlength="4000"></textarea>
+          <p class="hint">Answers are read aloud, so ask for short sentences without lists.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 Voice -->
+    <section class="card">
+      <h2><span class="num">03</span> Voice</h2>
+      <div class="body">
+        <div class="field check">
+          <input id="speech.wake_word_enabled" type="checkbox" data-path="speech.wake_word_enabled">
+          <label for="speech.wake_word_enabled">Listen for the wake word “Hey Jarvis”</label>
+        </div>
+        <div class="grid">
+          <div class="field">
+            <label for="speech.stt_model">Speech-to-text (Whisper)</label>
+            <select id="speech.stt_model" data-path="speech.stt_model"></select>
+            <p class="hint">Bigger = more accurate but slower. “small” is a good start.</p>
+          </div>
+          <div class="field">
+            <label for="speech.tts_voice">Text-to-speech voice (Piper)</label>
+            <input id="speech.tts_voice" data-path="speech.tts_voice" spellcheck="false">
+            <p class="hint">e.g. fr_FR-siwis-medium, en_GB-alan-medium</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 ESP32 -->
+    <section class="card">
+      <h2><span class="num">04</span> ESP32</h2>
+      <div class="body">
+        <div class="grid">
+          <div class="field">
+            <label for="device.serial_port">USB port</label>
+            <div class="row">
+              <select id="device.serial_port" data-path="device.serial_port"></select>
+              <button id="refresh-ports" class="ghost" title="Look for ports again" aria-label="Refresh ports">↻</button>
+            </div>
+            <p class="hint">Close the Arduino IDE: only one program can use the port.</p>
+          </div>
+          <div class="field">
+            <label for="device.baud_rate">Speed (baud)</label>
+            <select id="device.baud_rate" data-path="device.baud_rate" data-type="number"></select>
+            <p class="hint">Must match the sketch (record_to_pc uses 921600).</p>
+          </div>
+        </div>
+        <div class="field">
+          <label for="device.matrix_brightness">Matrix brightness <output id="brightness-out"></output>/15</label>
+          <input id="device.matrix_brightness" type="range" min="0" max="15" data-path="device.matrix_brightness" data-type="number">
+          <p class="hint">Keep it low when powered from USB.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
