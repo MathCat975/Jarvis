@@ -34,8 +34,7 @@ class ClaudeSettings(BaseModel):
 
 
 class SpeechSettings(BaseModel):
-    # The wake word itself runs on the ESP32 (recorded from your voice, see the
-    # "Voice (MQTT)" card); only speech-to-text runs here.
+    # Waking up (two quick claps) is detected on the ESP32; only speech-to-text runs here.
     stt_model: WhisperModel = "small"
     tts_voice: str = Field("fr_FR-siwis-medium", min_length=1, max_length=100)
 

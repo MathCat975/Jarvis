@@ -35,9 +35,9 @@ MODEL_LABELS = {
 
 
 class VoiceCommandIn(BaseModel):
-    cmd: Literal["listen", "stop", "enroll", "forget", "sensitivity"]
-    value: float | None = Field(None, ge=0.5, le=3.0)
-    append: bool = False
+    cmd: Literal["listen", "stop", "clap_db"]
+    # clap_db: how loud a clap must be, in dB above the room noise
+    value: float | None = Field(None, ge=8, le=40)
 
 
 class ApiKeyIn(BaseModel):
@@ -116,8 +116,6 @@ def create_app(settings_store: SettingsStore, secret_store: SecretStore, voice=N
         if not device.replace("-", "").replace("_", "").isalnum() or len(device) > 32:
             raise HTTPException(422, "Bad device id.")
         payload = body.model_dump(exclude_none=True)
-        if not payload.get("append"):
-            payload.pop("append", None)
         if not voice.send_command(device, payload):
             raise HTTPException(503, "Not connected to the MQTT broker.")
         return {"ok": True}

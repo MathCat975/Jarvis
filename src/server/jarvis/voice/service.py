@@ -1,14 +1,14 @@
 """The server side of the voice link: MQTT <-> Whisper.
 
-The ESP32 detects the wake word itself, then streams the command's audio:
-    jarvis/<device>/wake       JSON  {"session", "source", "score", "threshold"}
+The ESP32 wakes up on a double clap by itself, then streams the command's audio:
+    jarvis/<device>/wake       JSON  {"session", "source": "claps"/"button"/"server"}
     jarvis/<device>/audio      bytes session (u16 LE) + seq (u16 LE) + 16-bit PCM, 16 kHz mono
     jarvis/<device>/audio/end  JSON  {"session", "chunks", "samples", "reason"}
 This service puts the chunks back together, runs Whisper, saves the recording
 in data/recordings/<device>/ and answers on
     jarvis/<device>/stt        JSON  {"session", "ok", "text", "command", "reason", ...}
 It also follows jarvis/<device>/status and /event for the settings page, and
-sends jarvis/<device>/cmd (enroll, forget, sensitivity, listen, brightness...).
+sends jarvis/<device>/cmd (listen, stop, clap_db, brightness...).
 """
 
 from __future__ import annotations
@@ -159,7 +159,7 @@ class VoiceService:
             with self._lock:
                 key = (device, int(data.get("session", -1)))
                 self._sessions.setdefault(key, _Session(device, key[1])).wake = data
-            log.info("[%s] wake word (%s, score %s)", device, data.get("source"), data.get("score"))
+            log.info("[%s] woken up (%s)", device, data.get("source"))
         elif kind == "audio/end":
             with self._lock:
                 key = (device, int(data.get("session", -1)))

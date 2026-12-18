@@ -231,27 +231,19 @@ function buildDevice(id) {
     b.addEventListener("click", () => sendVoiceCmd(id, body, done));
     return b;
   };
-  const forget = el("button", "ghost", "Forget wake word");
-  forget.addEventListener("click", () => {
-    if (confirm("Delete the recorded wake word from the ESP32?")) sendVoiceCmd(id, { cmd: "forget" }, "Wake word deleted");
-  });
-  buttons.append(
-    mk("Listen now", { cmd: "listen" }, "Talk now"),
-    mk("Record wake word", { cmd: "enroll" }, "Say the wake word 3 times, with a pause between"),
-    mk("Add a voice", { cmd: "enroll", append: true }, "New person: say the wake word 3 times"),
-    forget,
-  );
+  buttons.append(mk("Listen now", { cmd: "listen" }, "Talk now"));
 
   const sensField = el("div", "field");
-  const sensLabel = el("label", "", "Wake word sensitivity ");
+  const sensLabel = el("label", "", "Clap loudness needed ");
   const sensOut = el("output");
   sensLabel.append(sensOut);
   const sens = el("input");
-  sens.type = "range"; sens.min = "1"; sens.max = "1.5"; sens.step = "0.05";
-  sens.addEventListener("input", () => { sensOut.textContent = Number(sens.value).toFixed(2); });
-  sens.addEventListener("change", () => sendVoiceCmd(id, { cmd: "sensitivity", value: Number(sens.value) }, "Sensitivity sent"));
+  sens.type = "range"; sens.min = "12"; sens.max = "30"; sens.step = "1";
+  sens.addEventListener("input", () => { sensOut.textContent = `+${sens.value} dB`; });
+  sens.addEventListener("change", () => sendVoiceCmd(id, { cmd: "clap_db", value: Number(sens.value) }, "Sent to the ESP32"));
   sensField.append(sensLabel, sens,
-    el("p", "hint", "Higher wakes up more easily, but also on words that sound alike. 1.15 by default."));
+    el("p", "hint", "How much louder than the room a clap must be. Lower it if claps from across the room are missed, " +
+                    "raise it if it wakes up by itself. +20 dB by default."));
 
   const events = el("ul", "device-events");
   box.append(head, info, buttons, sensField, events);
@@ -271,17 +263,16 @@ function renderDevice(d) {
   ui.controls.forEach((c) => { c.hidden = !s.online; });
   const parts = [];
   if (s.online) {
-    parts.push(s.templates ? `${s.templates} wake word takes recorded, threshold ${Number(s.threshold).toFixed(2)}`
-                           : "No wake word recorded yet: click “Record wake word” or hold BOOT");
-    if (s.closest !== undefined) parts.push(`closest sound in the last 10 s: ${Number(s.closest).toFixed(2)}`);
+    parts.push("wakes up on 2 quick claps");
+    if (s.loudest_clap !== undefined) parts.push(`loudest clap in the last 10 s: +${Number(s.loudest_clap).toFixed(0)} dB`);
     if (s.sample_rate) parts.push(`mic ${s.sample_rate} samples/s`);
     if (s.rssi) parts.push(`Wi-Fi ${s.rssi} dBm`);
     if (s.overruns) parts.push(`${s.overruns} audio overruns`);
   }
   ui.info.textContent = parts.join(" · ");
-  if (s.sensitivity !== undefined && document.activeElement !== ui.sens) {
-    ui.sens.value = s.sensitivity;
-    ui.sensOut.textContent = Number(s.sensitivity).toFixed(2);
+  if (s.clap_db !== undefined && document.activeElement !== ui.sens) {
+    ui.sens.value = s.clap_db;
+    ui.sensOut.textContent = `+${Number(s.clap_db).toFixed(0)} dB`;
   }
   ui.events.replaceChildren(...(d.events || []).slice(0, 4).map((e) =>
     el("li", "", `${timeOf(e.at)}  ${e.event.replace(/_/g, " ")}${e.detail ? ": " + e.detail : ""}`)));
@@ -324,7 +315,7 @@ function renderVoice(v) {
     li.append(el("span", "when", `  ${t.audio_seconds} s of audio, ${t.stt_seconds} s to transcribe`));
     return li;
   }));
-  if (!v.transcripts.length) $("#voice-log").append(el("li", "muted", "Nothing yet. Say the wake word."));
+  if (!v.transcripts.length) $("#voice-log").append(el("li", "muted", "Nothing yet. Clap twice, then talk."));
 }
 
 async function pollVoice() {

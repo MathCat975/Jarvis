@@ -1,29 +1,28 @@
 /*
-  Jarvis node: wake word on the ESP32, speech-to-text on the server, over MQTT.
+  Jarvis node: wakes up on a double clap (on the ESP32), speech-to-text on
+  the server, over MQTT.
 
   1. The KY-038 is sampled all the time (ADC in DMA mode, 16 kHz).
-  2. The wake word ("Jarvis") is detected here, on the ESP32 (wakeword.cpp).
-  3. After the wake word, the matrix shows it is listening and the audio is
-     streamed to the server over MQTT until you stop talking.
+  2. Two quick claps are detected here, on the ESP32 (clap.cpp).
+  3. The matrix then shows it is listening and the audio is streamed to the
+     server over MQTT until you stop talking.
   4. The server runs Whisper and sends the text back; the matrix scrolls it.
 
-  Say "Jarvis", wait for the listening animation, then say the command.
+  Clap twice, wait for the listening animation, then say the command.
 
-  BOOT button: short press = listen now (no wake word), or stop listening.
-               hold 1.5 s  = record the wake word again (say it 3 times).
+  BOOT button: press = listen now (no claps needed), or stop listening.
 
   Libraries: MD_Parola, MD_MAX72XX, PubSubClient, ArduinoJson (v7).
   Board: "ESP32 Dev Module", Arduino-ESP32 core 3.x.
   Copy config.example.h to config.h first.
 
   MQTT topics (all under jarvis/<DEVICE_ID>/):
-    status     ESP -> retained JSON: online, state, templates, threshold...
-    wake       ESP -> JSON when the wake word (or button) starts a session
+    status     ESP -> retained JSON: online, state, clap_db, loudest_clap...
+    wake       ESP -> JSON when a double clap (or the button) starts a session
     audio      ESP -> binary: session (u16 LE), seq (u16 LE), then 16-bit PCM 16 kHz mono
     audio/end  ESP -> JSON: session, chunks, samples, reason
-    event      ESP -> JSON: enrollment progress, errors
     stt        server -> JSON: session, text, ok
-    cmd        server -> JSON: {"cmd": "listen"|"stop"|"enroll"|"forget"|"sensitivity"|"brightness"|"say", ...}
+    cmd        server -> JSON: {"cmd": "listen"|"stop"|"clap_db"|"brightness"|"say", ...}
 */
 
 #include <WiFi.h>
@@ -41,7 +40,7 @@
 #error "Copy config.example.h to config.h and put your Wi-Fi and the PC's address in it."
 #endif
 
-#include "wakeword.h"
+#include "clap.h"
 #include "jarvis_anim.h"
 
 // ------------------------------------------------------------------ pins
@@ -60,7 +59,7 @@ const bool FLIP_Y = false;
 const uint32_t ADC_RATE = 32000;    // ESP32 can't go under 20 kHz: 2 samples are averaged -> 16 kHz
 const uint32_t RING = 16384;        // ~1 s of 16 kHz audio (power of 2)
 const int CHUNK = 1600;             // 100 ms per MQTT message (3.2 KB)
-const int PREROLL = 1600;           // also send the 100 ms before the wake word ended
+const int PREROLL = 0;              // start right after the claps (no need to send them)
 
 const int END_SILENCE_FRAMES = 40;  // 800 ms of quiet ends the command
 const int NO_SPEECH_FRAMES = 200;   // nothing said within 4 s: give up
@@ -71,27 +70,21 @@ WiFiClient net;
 PubSubClient mqtt(net);
 Preferences prefs;
 
-ww::Features features;
-ww::NoiseFloor noise;
-// Big buffers live on the heap (allocated in setup): static RAM is too small for them.
-ww::Detector *detector = nullptr;
-ww::Capture *capture = nullptr;
-ww::Template *scratch = nullptr;    // MAX_TEMPLATES: loading / merging templates
-ww::Template *newTpl = nullptr;     // 3 new takes during enrollment
+clap::Detector claps;
 
 adc_continuous_handle_t adc = nullptr;
-int16_t *ring = nullptr;
+int16_t *ring = nullptr;            // allocated in setup (static RAM is small)
 volatile uint32_t ringWrite = 0;    // samples written so far (wraps, used modulo RING)
 volatile uint32_t adcSamples = 0;
-uint32_t readPos = 0;               // next sample for the wake word
+uint32_t readPos = 0;               // next sample for the clap detector
 uint32_t overruns = 0;
 float measuredRate = 0;
 
-String topicBase, tStatus, tWake, tAudio, tAudioEnd, tEvent, tStt, tCmd;
+String topicBase, tStatus, tWake, tAudio, tAudioEnd, tStt, tCmd;
 
-enum State { IDLE, LISTENING, WAITING, ENROLLING, SHOWING };
+enum State { IDLE, LISTENING, WAITING, SHOWING };
 State state = IDLE;
-const char *STATE_NAMES[] = {"idle", "listening", "waiting", "enrolling", "showing"};
+const char *STATE_NAMES[] = {"idle", "listening", "waiting", "showing"};
 
 // session (one command)
 uint16_t session = 0;
@@ -100,11 +93,6 @@ uint16_t chunkSeq = 0;
 uint32_t streamSamples = 0;
 int frames = 0, voiced = 0, quiet = 0;
 uint32_t waitUntil = 0;
-
-// enrollment
-int newCount = 0, enrollWanted = 3;
-bool enrollAppend = false;
-uint32_t enrollDeadline = 0;
 
 // ------------------------------------------------------------------ display
 const JarvisAnim *anim = nullptr;
@@ -227,51 +215,6 @@ void startAdc() {
   xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 10, nullptr, 1);
 }
 
-// ------------------------------------------------------------------ templates (flash)
-void saveTemplates(const ww::Template *t, int n) {
-  prefs.begin("jarvis", false);
-  for (int i = 0; i < ww::MAX_TEMPLATES; i++) prefs.remove(("t" + String(i)).c_str());
-  static int16_t blob[1 + ww::MAX_TEMPLATE_FRAMES * ww::N_FEAT];
-  for (int i = 0; i < n; i++) {
-    blob[0] = t[i].n;
-    int k = 1;
-    for (int f = 0; f < t[i].n; f++)
-      for (int c = 0; c < ww::N_FEAT; c++) {
-        const float v = t[i].f[f][c] * 256.0f;
-        blob[k++] = (int16_t)(v > 32767 ? 32767 : (v < -32767 ? -32767 : v));
-      }
-    prefs.putBytes(("t" + String(i)).c_str(), blob, k * sizeof(int16_t));
-  }
-  prefs.putInt("n", n);
-  prefs.end();
-}
-
-int readStoredTemplates(ww::Template *out) {
-  static int16_t blob[1 + ww::MAX_TEMPLATE_FRAMES * ww::N_FEAT];
-  prefs.begin("jarvis", true);
-  const int n = prefs.getInt("n", 0);
-  int ok = 0;
-  for (int i = 0; i < n && i < ww::MAX_TEMPLATES; i++) {
-    const size_t len = prefs.getBytes(("t" + String(i)).c_str(), blob, sizeof blob);
-    if (len < 2 || blob[0] <= 0 || blob[0] > ww::MAX_TEMPLATE_FRAMES) continue;
-    if (len < (size_t)(1 + blob[0] * ww::N_FEAT) * sizeof(int16_t)) continue;
-    out[ok].n = blob[0];
-    int k = 1;
-    for (int f = 0; f < out[ok].n; f++)
-      for (int c = 0; c < ww::N_FEAT; c++) out[ok].f[f][c] = blob[k++] / 256.0f;
-    ok++;
-  }
-  prefs.end();
-  return ok;
-}
-
-void loadTemplates() {
-  prefs.begin("jarvis", true);
-  detector->setSensitivity(prefs.getFloat("sens", 1.15f));
-  prefs.end();
-  detector->setTemplates(scratch, readStoredTemplates(scratch));
-}
-
 // ------------------------------------------------------------------ MQTT
 void publishJson(const String &topic, JsonDocument &doc, bool retained = false) {
   char out[512];
@@ -286,24 +229,15 @@ void publishStatus() {
   doc["state"] = STATE_NAMES[state];
   doc["ip"] = WiFi.localIP().toString();
   doc["rssi"] = WiFi.RSSI();
-  doc["templates"] = detector->templateCount();
-  doc["threshold"] = detector->threshold();
-  doc["sensitivity"] = detector->sensitivity();
-  const float best = detector->minScore();
-  if (best < 1e8f) doc["closest"] = best;               // closest the room got to the wake word
-  doc["noise_db"] = noise.floorDb();
+  doc["clap_db"] = claps.loudness();                    // how loud a clap must be (dB over the room)
+  const float loudest = claps.loudestClap();
+  if (loudest >= 0) doc["loudest_clap"] = loudest;      // loudest clap heard since the last status
+  doc["claps"] = claps.claps();
+  doc["noise_db"] = claps.floorDb();
   doc["sample_rate"] = (int)measuredRate;
   doc["overruns"] = overruns;
   doc["uptime"] = millis() / 1000;
   publishJson(tStatus, doc, true);
-}
-
-void publishEvent(const char *event, const char *detail = nullptr) {
-  if (!mqtt.connected()) return;
-  JsonDocument doc;
-  doc["event"] = event;
-  if (detail) doc["detail"] = detail;
-  publishJson(tEvent, doc);
 }
 
 void setState(State s) {
@@ -331,7 +265,7 @@ bool sendChunk(int n) {
   return true;
 }
 
-void startListening(const char *source, float score) {
+void startListening(const char *source) {
   if (!mqtt.connected()) {
     showText("OFFLINE", false);
     state = SHOWING;
@@ -346,12 +280,8 @@ void startListening(const char *source, float score) {
   JsonDocument doc;
   doc["session"] = session;
   doc["source"] = source;
-  if (score >= 0) {
-    doc["score"] = score;
-    doc["threshold"] = detector->threshold();
-  }
   publishJson(tWake, doc);
-  Serial.printf("[WAKE] %s, session %u, score %.2f\n", source, session, score);
+  Serial.printf("[WAKE] %s, session %u\n", source, session);
   setState(LISTENING);
 }
 
@@ -364,7 +294,7 @@ void stopListening(const char *reason) {
   doc["session"] = session;
   doc["chunks"] = chunkSeq;
   doc["samples"] = streamSamples;
-  doc["sample_rate"] = ww::SAMPLE_RATE;
+  doc["sample_rate"] = clap::SAMPLE_RATE;
   doc["reason"] = reason;
   publishJson(tAudioEnd, doc);
   Serial.printf("[END] %s, %u samples (%.1f s)\n", reason, streamSamples, streamSamples / 16000.0f);
@@ -384,42 +314,11 @@ void streamAudio() {
   }
 }
 
-void startEnroll(bool append) {
-  enrollAppend = append && detector->templateCount() <= ww::MAX_TEMPLATES - 3;
-  newCount = 0;
-  enrollWanted = 3;
-  capture->start();
-  enrollDeadline = millis() + 15000;
-  state = ENROLLING;
-  showText("SAY 1/3", false);
-  publishEvent("enroll_start", enrollAppend ? "append" : "replace");
-  publishStatus();
-  Serial.println("[ENROLL] say the wake word 3 times, with a pause between");
-}
-
-void finishEnroll() {
-  ww::Template *all = scratch;
-  int n = enrollAppend ? readStoredTemplates(all) : 0;   // appending: keep the old takes
-  for (int i = 0; i < newCount && n < ww::MAX_TEMPLATES; i++) all[n++] = newTpl[i];
-  saveTemplates(all, n);
-  detector->setTemplates(all, n);
-  detector->reset();
-  char msg[64];
-  snprintf(msg, sizeof msg, "%d takes, threshold %.2f", n, detector->threshold());
-  publishEvent("enroll_done", msg);
-  Serial.printf("[ENROLL] done: %s\n", msg);
-  showText("OK!", false);
-  state = SHOWING;
-  waitUntil = millis() + 1200;
-  publishStatus();
-}
-
-void onFrame(const float *f, bool speech, bool still) {
-  const bool fired = detector->feed(f, speech);
+void onFrame(bool fired, bool speech, bool still) {
   switch (state) {
     case IDLE:
     case SHOWING:
-      if (fired) startListening("voice", detector->lastScore() < 1e8f ? detector->lastScore() : -1);
+      if (fired) startListening("claps");
       break;
     case LISTENING:
       frames++;
@@ -429,46 +328,22 @@ void onFrame(const float *f, bool speech, bool still) {
       else if (voiced < 5 && frames >= NO_SPEECH_FRAMES) stopListening("no_speech");
       else if (frames >= MAX_FRAMES) stopListening("max_length");
       break;
-    case ENROLLING: {
-      const ww::Capture::Result r = capture->feed(f, speech, still);
-      if (r == ww::Capture::DONE) {
-        newTpl[newCount++] = capture->result();
-        char ev[32];
-        snprintf(ev, sizeof ev, "%d/%d (%.2f s)", newCount, enrollWanted, capture->result().n * 0.02f);
-        publishEvent("enroll_take", ev);
-        if (newCount >= enrollWanted) { finishEnroll(); break; }
-        char t[12];
-        snprintf(t, sizeof t, "SAY %d/3", newCount + 1);
-        showText(t, false);
-        capture->start();
-        enrollDeadline = millis() + 15000;
-      } else if (r == ww::Capture::TOO_LONG) {
-        publishEvent("enroll_retry", "too long: say only the wake word");
-        showText("LONG", false);
-        capture->start();
-      } else if (r == ww::Capture::TOO_SHORT) {
-        capture->start();                                // a click or a clap: ignore it
-      }
-      break;
-    }
     default:
       break;
   }
 }
 
 void processAudio() {
-  float f[ww::N_FEAT], e;
-  int16_t hop[ww::HOP];
-  while (ringWrite - readPos >= (uint32_t)ww::HOP) {
-    if (ringWrite - readPos > RING - 2 * ww::HOP) {     // fell behind: skip ahead
-      readPos = ringWrite - ww::HOP;
+  int16_t hop[clap::HOP];
+  while (ringWrite - readPos >= (uint32_t)clap::HOP) {
+    if (ringWrite - readPos > RING - 2 * clap::HOP) {   // fell behind: skip ahead
+      readPos = ringWrite - clap::HOP;
       overruns++;
     }
-    for (int i = 0; i < ww::HOP; i++) hop[i] = ring[(readPos + i) % RING];
-    readPos += ww::HOP;
-    features.push(hop, f, &e);
-    noise.update(e);
-    onFrame(f, noise.isSpeech(e), noise.stillSpeech(e));
+    for (int i = 0; i < clap::HOP; i++) hop[i] = ring[(readPos + i) % RING];
+    readPos += clap::HOP;
+    const bool fired = claps.push(hop);
+    onFrame(fired, claps.isSpeech(), claps.stillSpeech());
     streamAudio();                                      // keep the stream flowing between frames
   }
 }
@@ -490,18 +365,12 @@ void onMessage(char *topic, byte *payload, unsigned int len) {
   }
   if (t != tCmd) return;
   const String cmd = doc["cmd"] | "";
-  if (cmd == "listen" && state == IDLE) startListening("server", -1);
+  if (cmd == "listen" && (state == IDLE || state == SHOWING)) startListening("server");
   else if (cmd == "stop") stopListening("server");
-  else if (cmd == "enroll" && state != LISTENING) startEnroll(doc["append"] | false);
-  else if (cmd == "forget") {
-    saveTemplates(nullptr, 0);
-    detector->setTemplates(nullptr, 0);
-    publishEvent("forgotten");
-    publishStatus();
-  } else if (cmd == "sensitivity") {
-    detector->setSensitivity(doc["value"] | 1.15f);
+  else if (cmd == "clap_db") {
+    claps.setLoudness(doc["value"] | 20.0f);
     prefs.begin("jarvis", false);
-    prefs.putFloat("sens", detector->sensitivity());
+    prefs.putFloat("clap_db", claps.loudness());
     prefs.end();
     publishStatus();
   } else if (cmd == "brightness") {
@@ -532,19 +401,14 @@ void keepConnected() {
 
 void handleButton() {
   static uint32_t downAt = 0;
-  static bool longDone = false;
   const bool down = digitalRead(BOOT_BUTTON) == LOW;
-  if (down && !downAt) { downAt = millis(); longDone = false; }
-  if (down && downAt && !longDone && millis() - downAt > 1500) {
-    longDone = true;
-    if (state != LISTENING) startEnroll(false);
-  }
+  if (down && !downAt) downAt = millis();
   if (!down && downAt) {
     const uint32_t held = millis() - downAt;
     downAt = 0;
-    if (longDone || held < 30) return;
+    if (held < 30) return;                              // contact bounce
     if (state == LISTENING) stopListening("button");
-    else if (state == IDLE || state == SHOWING) startListening("button", -1);
+    else if (state == IDLE || state == SHOWING) startListening("button");
   }
 }
 
@@ -566,24 +430,21 @@ void setup() {
   tWake = topicBase + "wake";
   tAudio = topicBase + "audio";
   tAudioEnd = topicBase + "audio/end";
-  tEvent = topicBase + "event";
   tStt = topicBase + "stt";
   tCmd = topicBase + "cmd";
 
   ring = (int16_t *)calloc(RING, sizeof(int16_t));
-  detector = new ww::Detector();
-  capture = new ww::Capture();
-  scratch = new ww::Template[ww::MAX_TEMPLATES];
-  newTpl = new ww::Template[3];
-  if (!ring || !detector || !capture || !scratch || !newTpl) {
+  if (!ring) {
     showText("NO MEM", false);
     matrix.displayAnimate();
     Serial.println("[ERR] not enough memory");
     while (true) delay(1000);
   }
 
-  loadTemplates();
-  Serial.printf("[WAKE WORD] %d takes stored, threshold %.2f\n", detector->templateCount(), detector->threshold());
+  prefs.begin("jarvis", true);
+  claps.setLoudness(prefs.getFloat("clap_db", 20.0f));
+  prefs.end();
+  Serial.printf("[CLAPS] wake up on 2 claps louder than +%.0f dB over the room\n", claps.loudness());
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);                                 // lower latency for the audio stream
@@ -599,13 +460,7 @@ void setup() {
   Serial.printf("[MIC] %.0f samples/s (should be ~16000), ADC %u/s\n", measuredRate, adcSamples);
   readPos = ringWrite;
 
-  if (detector->templateCount() == 0) {
-    showText("Hold BOOT to teach me my name", true);
-    state = SHOWING;
-    waitUntil = millis() + 30000;
-  } else {
-    setState(IDLE);
-  }
+  setState(IDLE);
 }
 
 void loop() {
@@ -621,11 +476,6 @@ void loop() {
     showText("NO SERVER", false);
     state = SHOWING;
     waitUntil = millis() + 1500;
-  }
-  if (state == ENROLLING && millis() > enrollDeadline) {
-    publishEvent("enroll_timeout");
-    if (newCount >= 2) { enrollWanted = newCount; finishEnroll(); }   // 2 takes are enough
-    else { loadTemplates(); showText("TIMEOUT", false); state = SHOWING; waitUntil = millis() + 1500; }
   }
 
   static uint32_t lastStatus = 0;
