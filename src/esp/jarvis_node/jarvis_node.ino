@@ -6,7 +6,8 @@
   2. Two quick claps are detected here, on the ESP32 (clap.cpp).
   3. The matrix then shows it is listening and the audio is streamed to the
      server over MQTT until you stop talking.
-  4. The server runs Whisper and sends the text back; the matrix scrolls it.
+  4. The server runs Whisper, then the brain (Claude or another model) answers;
+     the matrix shows the "thinking" frame, then scrolls the answer.
 
   Clap twice, wait for the listening animation, then say the command.
 
@@ -21,8 +22,9 @@
     wake       ESP -> JSON when a double clap (or the button) starts a session
     audio      ESP -> binary: session (u16 LE), seq (u16 LE), then 16-bit PCM 16 kHz mono
     audio/end  ESP -> JSON: session, chunks, samples, reason
-    stt        server -> JSON: session, text, ok
+    stt        server -> JSON: session, text, ok, answering (true: an answer follows as "say")
     cmd        server -> JSON: {"cmd": "listen"|"stop"|"clap_db"|"brightness"|"say", ...}
+                              "say" may carry "session": the command it answers
 */
 
 #include <WiFi.h>
@@ -100,7 +102,7 @@ uint8_t animFrame = 0;
 uint32_t animNext = 0;
 bool textMode = false;
 bool textScrolls = false;
-char textBuf[200];
+char textBuf[420];                  // answers are cut to 400 characters by the server
 
 void drawFrame(const uint8_t *frame) {
   MD_MAX72XX *mx = matrix.getGraphicObject();
@@ -357,6 +359,14 @@ void onMessage(char *topic, byte *payload, unsigned int len) {
     const char *text = doc["text"] | "";
     const bool ok = doc["ok"] | false;
     Serial.printf("[STT] %s\n", ok ? text : "(not understood)");
+    if (ok && (doc["answering"] | false)) {
+      // The brain's answer follows as a "say" command: keep thinking until then.
+      state = WAITING;
+      waitUntil = millis() + 60000;
+      playAnim(ANIM_REFLECHIT);
+      publishStatus();
+      return;
+    }
     showText(ok && *text ? text : "?", ok && *text);
     state = SHOWING;
     waitUntil = millis() + (ok && *text ? 30000 : 1500);  // scrolling ends it earlier
@@ -376,6 +386,9 @@ void onMessage(char *topic, byte *payload, unsigned int len) {
   } else if (cmd == "brightness") {
     matrix.setIntensity(constrain((int)(doc["value"] | 2), 0, 15));
   } else if (cmd == "say") {
+    // An answer for an older command (the user started a new one since): ignore it.
+    if (doc["session"].is<int>() && doc["session"] != session) return;
+    Serial.printf("[SAY] %s\n", (const char *)(doc["text"] | ""));
     showText(doc["text"] | "", true);
     state = SHOWING;
     waitUntil = millis() + 30000;
