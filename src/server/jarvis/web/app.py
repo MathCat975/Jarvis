@@ -10,7 +10,7 @@ open in the browser from changing settings behind your back:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import get_args
+from typing import Literal, get_args
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -34,6 +34,12 @@ MODEL_LABELS = {
 }
 
 
+class VoiceCommandIn(BaseModel):
+    cmd: Literal["listen", "stop", "enroll", "forget", "sensitivity"]
+    value: float | None = Field(None, ge=0.5, le=3.0)
+    append: bool = False
+
+
 class ApiKeyIn(BaseModel):
     api_key: str = Field(min_length=1, max_length=300)
 
@@ -49,7 +55,7 @@ def _options() -> dict:
     }
 
 
-def create_app(settings_store: SettingsStore, secret_store: SecretStore) -> FastAPI:
+def create_app(settings_store: SettingsStore, secret_store: SecretStore, voice=None) -> FastAPI:
     app = FastAPI(title="Jarvis config", docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -96,6 +102,25 @@ def create_app(settings_store: SettingsStore, secret_store: SecretStore) -> Fast
     @app.get("/api/serial-ports")
     def get_serial_ports() -> list[dict]:
         return list_serial_ports()
+
+    @app.get("/api/voice")
+    def get_voice() -> dict:
+        if voice is None:
+            return {"enabled": False}
+        return voice.snapshot()
+
+    @app.post("/api/voice/{device}/cmd")
+    def post_voice_cmd(device: str, body: VoiceCommandIn) -> dict:
+        if voice is None:
+            raise HTTPException(409, "The voice service is off (server started with --no-voice).")
+        if not device.replace("-", "").replace("_", "").isalnum() or len(device) > 32:
+            raise HTTPException(422, "Bad device id.")
+        payload = body.model_dump(exclude_none=True)
+        if not payload.get("append"):
+            payload.pop("append", None)
+        if not voice.send_command(device, payload):
+            raise HTTPException(503, "Not connected to the MQTT broker.")
+        return {"ok": True}
 
     app.mount("/", StaticFiles(directory=FRONT_DIR, html=True), name="front")
     return app

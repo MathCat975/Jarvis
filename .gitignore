@@ -15,6 +15,13 @@ venv/
 # Arduino build output
 src/esp/**/build/
 
+# ESP32 Wi-Fi password and server address (copy of config.example.h)
+src/esp/jarvis_node/config.h
+
+# Wake word test bench binary (src/esp/jarvis_node/test)
+src/esp/jarvis_node/test/ww_test
+src/esp/jarvis_node/test/ww_test.exe
+
 # Editors / OS
 .vscode/
 .idea/

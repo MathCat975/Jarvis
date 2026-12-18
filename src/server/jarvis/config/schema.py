@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 ClaudeModel = Literal["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 Effort = Literal["low", "medium", "high"]
 Language = Literal["fr", "en"]
-WhisperModel = Literal["tiny", "base", "small", "medium"]
+WhisperModel = Literal["tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
 BaudRate = Literal[115200, 921600]
 
 DEFAULT_PERSONALITY = (
@@ -34,8 +34,8 @@ class ClaudeSettings(BaseModel):
 
 
 class SpeechSettings(BaseModel):
-    wake_word_enabled: bool = True
-    wake_word: Literal["hey_jarvis"] = "hey_jarvis"
+    # The wake word itself runs on the ESP32 (recorded from your voice, see the
+    # "Voice (MQTT)" card); only speech-to-text runs here.
     stt_model: WhisperModel = "small"
     tts_voice: str = Field("fr_FR-siwis-medium", min_length=1, max_length=100)
 
@@ -46,8 +46,17 @@ class DeviceSettings(BaseModel):
     matrix_brightness: int = Field(2, ge=0, le=15)
 
 
+class MqttSettings(BaseModel):
+    # True: the server runs its own broker (nothing to install). False: connect to
+    # another broker (e.g. Mosquitto) at host:port. Changes apply after a restart.
+    embedded_broker: bool = True
+    host: str = Field("127.0.0.1", min_length=1, max_length=253)
+    port: int = Field(1883, ge=1, le=65535)
+
+
 class Settings(BaseModel):
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
     claude: ClaudeSettings = Field(default_factory=ClaudeSettings)
     speech: SpeechSettings = Field(default_factory=SpeechSettings)
     device: DeviceSettings = Field(default_factory=DeviceSettings)
+    mqtt: MqttSettings = Field(default_factory=MqttSettings)

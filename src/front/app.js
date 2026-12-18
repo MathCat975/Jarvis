@@ -196,6 +196,147 @@ $("#check-claude").addEventListener("click", async () => {
 
 $("#refresh-ports").addEventListener("click", loadPorts);
 
+// ---------- voice (MQTT) ----------
+const deviceEls = new Map();
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function timeOf(t) {
+  return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+async function sendVoiceCmd(device, body, done) {
+  try {
+    await api("POST", `/api/voice/${encodeURIComponent(device)}/cmd`, body);
+    if (done) toast(done);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function buildDevice(id) {
+  const box = el("div", "device");
+  const head = el("div", "device-head");
+  head.append(el("strong", "", id), el("span", "device-state"));
+  const info = el("p", "hint device-info");
+
+  const buttons = el("div", "row device-actions");
+  const mk = (label, body, done, cls) => {
+    const b = el("button", cls || "", label);
+    b.addEventListener("click", () => sendVoiceCmd(id, body, done));
+    return b;
+  };
+  const forget = el("button", "ghost", "Forget wake word");
+  forget.addEventListener("click", () => {
+    if (confirm("Delete the recorded wake word from the ESP32?")) sendVoiceCmd(id, { cmd: "forget" }, "Wake word deleted");
+  });
+  buttons.append(
+    mk("Listen now", { cmd: "listen" }, "Talk now"),
+    mk("Record wake word", { cmd: "enroll" }, "Say the wake word 3 times, with a pause between"),
+    mk("Add a voice", { cmd: "enroll", append: true }, "New person: say the wake word 3 times"),
+    forget,
+  );
+
+  const sensField = el("div", "field");
+  const sensLabel = el("label", "", "Wake word sensitivity ");
+  const sensOut = el("output");
+  sensLabel.append(sensOut);
+  const sens = el("input");
+  sens.type = "range"; sens.min = "1"; sens.max = "1.5"; sens.step = "0.05";
+  sens.addEventListener("input", () => { sensOut.textContent = Number(sens.value).toFixed(2); });
+  sens.addEventListener("change", () => sendVoiceCmd(id, { cmd: "sensitivity", value: Number(sens.value) }, "Sensitivity sent"));
+  sensField.append(sensLabel, sens,
+    el("p", "hint", "Higher wakes up more easily, but also on words that sound alike. 1.15 by default."));
+
+  const events = el("ul", "device-events");
+  box.append(head, info, buttons, sensField, events);
+  return { box, state: head.lastChild, info, sens, sensOut, events, controls: [buttons, sensField] };
+}
+
+function renderDevice(d) {
+  let ui = deviceEls.get(d.id);
+  if (!ui) {
+    ui = buildDevice(d.id);
+    deviceEls.set(d.id, ui);
+    $("#voice-devices").append(ui.box);
+  }
+  const s = d.status || {};
+  ui.state.textContent = s.online ? ` · online · ${s.state}` : " · offline";
+  ui.state.className = "device-state " + (s.online ? "ok" : "muted");
+  ui.controls.forEach((c) => { c.hidden = !s.online; });
+  const parts = [];
+  if (s.online) {
+    parts.push(s.templates ? `${s.templates} wake word takes recorded, threshold ${Number(s.threshold).toFixed(2)}`
+                           : "No wake word recorded yet: click “Record wake word” or hold BOOT");
+    if (s.closest !== undefined) parts.push(`closest sound in the last 10 s: ${Number(s.closest).toFixed(2)}`);
+    if (s.sample_rate) parts.push(`mic ${s.sample_rate} samples/s`);
+    if (s.rssi) parts.push(`Wi-Fi ${s.rssi} dBm`);
+    if (s.overruns) parts.push(`${s.overruns} audio overruns`);
+  }
+  ui.info.textContent = parts.join(" · ");
+  if (s.sensitivity !== undefined && document.activeElement !== ui.sens) {
+    ui.sens.value = s.sensitivity;
+    ui.sensOut.textContent = Number(s.sensitivity).toFixed(2);
+  }
+  ui.events.replaceChildren(...(d.events || []).slice(0, 4).map((e) =>
+    el("li", "", `${timeOf(e.at)}  ${e.event.replace(/_/g, " ")}${e.detail ? ": " + e.detail : ""}`)));
+}
+
+function renderVoice(v) {
+  if (!v.enabled) {
+    $("#voice-broker").textContent = "Voice service off (server started with --no-voice)";
+    return;
+  }
+  const b = v.broker;
+  const [main, ...others] = b.lan_addresses;
+  const out = $("#voice-broker");
+  if (b.embedded) {
+    out.className = "result " + (b.connected ? "ok" : "err");
+    out.textContent = main ? `MQTT_HOST "${main}"   MQTT_PORT ${b.port}` : "No network address found";
+  } else {
+    out.className = "result " + (b.connected ? "ok" : "err");
+    out.textContent = `Using the broker at ${b.host}:${b.port}` + (b.connected ? "" : " (not connected)");
+  }
+  const hint = [];
+  if (b.embedded) hint.push("Put these in src/esp/jarvis_node/config.h. The ESP32 must be on the same network as this PC.");
+  if (others.length) hint.push(`Other addresses of this PC: ${others.join(", ")}.`);
+  if (b.error) hint.push(`Built-in broker: ${b.error}`);
+  hint.push(`Whisper: ${v.whisper.model ?? "loading"} on ${v.whisper.device}.`);
+  $("#voice-broker-hint").textContent = hint.join(" ");
+
+  if (!v.devices.length) {
+    if (!$("#voice-devices").childElementCount) $("#voice-devices").append(el("p", "hint", "No ESP32 has connected yet."));
+  } else {
+    $("#voice-devices").querySelector(":scope > p.hint")?.remove();
+    v.devices.forEach(renderDevice);
+  }
+
+  $("#voice-log").replaceChildren(...v.transcripts.slice(0, 8).map((t) => {
+    const li = el("li", t.ok ? "" : "muted");
+    li.append(el("span", "when", `${timeOf(t.at)}  `));
+    li.append(t.ok ? el("span", "", t.command || t.text)
+                   : el("span", "", `not understood (${t.reason})${t.raw_text ? `, Whisper heard “${t.raw_text}”` : ""}`));
+    li.append(el("span", "when", `  ${t.audio_seconds} s of audio, ${t.stt_seconds} s to transcribe`));
+    return li;
+  }));
+  if (!v.transcripts.length) $("#voice-log").append(el("li", "muted", "Nothing yet. Say the wake word."));
+}
+
+async function pollVoice() {
+  try {
+    renderVoice(await api("GET", "/api/voice"));
+  } catch {
+    // server stopped: the next poll will tell
+  } finally {
+    setTimeout(pollVoice, 2000);
+  }
+}
+
 // The API only exists when the page is served by `python -m jarvis`.
 // Anywhere else (file://, VS Code Live Preview…) explain how to start it.
 function showOffline() {
@@ -203,7 +344,7 @@ function showOffline() {
   document.body.classList.add("is-offline");
 }
 
-init().catch((e) => {
+init().then(pollVoice).catch((e) => {
   if (location.protocol === "file:" || e instanceof TypeError || /404/.test(e.message)) showOffline();
   else toast(`Couldn't load settings: ${e.message}`, true);
 });

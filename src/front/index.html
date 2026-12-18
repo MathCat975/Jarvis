@@ -92,15 +92,11 @@
     <section class="card">
       <h2><span class="num">03</span> Voice</h2>
       <div class="body">
-        <div class="field check">
-          <input id="speech.wake_word_enabled" type="checkbox" data-path="speech.wake_word_enabled">
-          <label for="speech.wake_word_enabled">Listen for the wake word “Hey Jarvis”</label>
-        </div>
         <div class="grid">
           <div class="field">
             <label for="speech.stt_model">Speech-to-text (Whisper)</label>
             <select id="speech.stt_model" data-path="speech.stt_model"></select>
-            <p class="hint">Bigger = more accurate but slower. “small” is a good start.</p>
+            <p class="hint">Bigger = more accurate but slower. “small” is a good start; with an NVIDIA GPU, “large-v3-turbo” is fast and much better with the KY-038.</p>
           </div>
           <div class="field">
             <label for="speech.tts_voice">Text-to-speech voice (Piper)</label>
@@ -134,6 +130,47 @@
           <label for="device.matrix_brightness">Matrix brightness <output id="brightness-out"></output>/15</label>
           <input id="device.matrix_brightness" type="range" min="0" max="15" data-path="device.matrix_brightness" data-type="number">
           <p class="hint">Keep it low when powered from USB.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 Voice (MQTT) -->
+    <section class="card" id="voice-card">
+      <h2><span class="num">05</span> Voice (MQTT)</h2>
+      <p class="hint">The ESP32 listens for its wake word by itself. When it hears it, it sends what you say next
+        to this PC over MQTT, Whisper turns it into text, and the text goes back to the matrix.</p>
+      <div class="body">
+        <div class="field">
+          <label>Address of this PC for the ESP32</label>
+          <div id="voice-broker" class="result"></div>
+          <p id="voice-broker-hint" class="hint"></p>
+        </div>
+
+        <div class="field">
+          <label>Board</label>
+          <div id="voice-devices"></div>
+        </div>
+
+        <div class="field">
+          <label>Last commands heard</label>
+          <ol id="voice-log" class="voice-log"></ol>
+        </div>
+
+        <div class="field check">
+          <input id="mqtt.embedded_broker" type="checkbox" data-path="mqtt.embedded_broker">
+          <label for="mqtt.embedded_broker">Run the MQTT broker inside this server</label>
+        </div>
+        <div class="grid">
+          <div class="field">
+            <label for="mqtt.host">Other broker's address</label>
+            <input id="mqtt.host" data-path="mqtt.host" spellcheck="false">
+            <p class="hint">Only used when the box above is unticked (e.g. Mosquitto).</p>
+          </div>
+          <div class="field">
+            <label for="mqtt.port">Port</label>
+            <input id="mqtt.port" data-path="mqtt.port" data-type="number" inputmode="numeric">
+            <p class="hint">Broker changes apply after restarting <code>start.ps1</code>.</p>
+          </div>
         </div>
       </div>
     </section>

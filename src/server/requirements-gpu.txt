@@ -1,0 +1,4 @@
+# Only on PCs with an NVIDIA graphics card: lets Whisper run on the GPU (much faster).
+# start.ps1 installs these automatically when nvidia-smi is found.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
