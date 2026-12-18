@@ -33,3 +33,4 @@ if (-not (Test-Path $stamp) -or $newest -gt (Get-Item $stamp).LastWriteTime) {
 Push-Location $server
 try { & $venvPython -m jarvis @args }
 finally { Pop-Location }
+exit $LASTEXITCODE
