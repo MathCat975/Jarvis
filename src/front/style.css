@@ -236,6 +236,19 @@ button.ghost { background: transparent; }
   border-top: 1px dashed var(--rule);
 }
 
+/* ---------- voice (MQTT) card ---------- */
+#voice-broker { font-size: 14px; margin-top: 4px; }
+.device { border-top: 1px solid var(--rule); padding-top: 10px; margin-top: 4px; }
+.device-head { font: 14px/1.4 var(--mono); }
+.device-state.ok { color: var(--ok); }
+.device-state.muted { color: var(--muted); }
+.device-actions { flex-wrap: wrap; margin-top: 10px; }
+.device-events, .voice-log { list-style: none; margin: 8px 0 0; padding: 0; font: 13px/1.6 var(--mono); }
+.device-events { color: var(--muted); }
+.voice-log li { padding: 3px 0; border-bottom: 1px dashed var(--rule); }
+.voice-log li:last-child { border-bottom: 0; }
+.voice-log .muted, .voice-log .when { color: var(--muted); }
+
 /* ---------- server-not-running notice ---------- */
 .offline {
   max-width: 820px;
